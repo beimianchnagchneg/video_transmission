@@ -25,6 +25,7 @@ from absl import logging
 import tensorflow as tf
 from tensorflow_addons import optimizers as tfa_optimizers
 from video_tensors import TrainingVideo, EvalVideo
+from hyper import Hyperprior
 import elic
 import entropy_model
 import metric_collection
@@ -182,6 +183,7 @@ def _make_optimizer_and_lr_schedule(
       base_learning_rate=learning_rate,
       num_steps=schedules_num_steps,
   )
+  # lr_schedule = learning_rate 
   opt = tfa_optimizers.AdamW(
       learning_rate=lr_schedule,
       # NOTE: We only implement the weight-decay variant where the factor
@@ -386,6 +388,7 @@ class Model(tf.Module):
     self._temporal_pad_token_maker = PerChannelWeight(
         num_channels=self._transform_config.num_channels)
     self._build_transforms(self._transform_config)
+    self._hyperprior = Hyperprior(latent_channels=192, hyper_channels=192)
 
   def _build_transforms(self, config):
     logging.info("Building analysis_image=%s", config.analysis_image)
@@ -565,10 +568,7 @@ class Model(tf.Module):
     num_pixels_1 = num_pixels * b
     bpp_loss = tf.reduce_mean(network_out.bits / num_pixels)
     #print(f"likelihoods: {network_out.likelihoods}{network_out.likelihoods.shape}")
-    bpp_loss_plc = tf.reduce_sum(
-        tf.clip_by_value(-tf.math.log(network_out.likelihoods) / tf.math.log(2.0), 0.0, 50.0)) / num_pixels_1
     tf.debugging.check_numerics(bpp_loss, "bpp_loss")
-    tf.debugging.check_numerics(bpp_loss_plc, "bpp_loss_plc")
 
     metrics = Metrics.make()
 
@@ -577,8 +577,7 @@ class Model(tf.Module):
     mse_plc, psnr_plc = _mse_psnr(frame.rgb, network_out.reconstruction_plc, training)
     distortion_loss_plc = mse_plc
     #rd_loss = bpp_loss + (self._scheduled_rd_lambda() * distortion_loss)
-    rd_loss = bpp_loss + (tf.convert_to_tensor(0.01 * (2 ** -2), dtype=tf.float32) * distortion_loss)
-    rd_loss_plc = bpp_loss_plc + (self._scheduled_rd_lambda() * distortion_loss_plc)
+    rd_loss = bpp_loss + (tf.convert_to_tensor(0.01 * (2 ** 0), dtype=tf.float32) * distortion_loss)
     metrics.record_image("reconstruction", network_out.reconstruction)
     metrics.record_image("reconstruction_plc", network_out.reconstruction_plc)
     metrics.record_scalar("mse", mse)
@@ -589,14 +588,13 @@ class Model(tf.Module):
 
     # Check for NaNs in the loss
     tf.debugging.check_numerics(rd_loss, "rd_loss")
-    tf.debugging.check_numerics(rd_loss_plc, "rd_loss_plc")
 
     metrics.record_scalar("rd_loss", rd_loss)
-    metrics.record_scalar("rd_loss_plc", rd_loss_plc)
     metrics.record_scalar("bpp", tf.reduce_mean(network_out.bits / num_pixels))
-    metrics.record_scalar("bpp_plc", bpp_loss_plc)
+
+    rd_loss_plc = distortion_loss_plc
  
-    return rd_loss, rd_loss_plc, metrics, distortion_loss, distortion_loss_plc
+    return rd_loss, rd_loss_plc, metrics, distortion_loss, distortion_loss_plc, bpp_loss
 
   def video_loss(self, video, training, cache):
     """Compute rd loss over a video batch, as well as metrics."""
@@ -607,6 +605,7 @@ class Model(tf.Module):
 
     rd_losses = []
     distortion_losses = []
+    bpp_losses = []
     rd_losses_plc = []
     distortion_losses_plc = []
     frame_metrics_list = []
@@ -614,7 +613,7 @@ class Model(tf.Module):
     frame_index = -1  # Prevents `undefined-loop-variable` in assert below.
     for frame_index, (frame, network_out) in enumerate(
         zip(frames, network_outs)):
-      rd_loss, rd_loss_plc, rd_metrics, distortion_loss, distortion_loss_plc = self.frame_loss(
+      rd_loss, rd_loss_plc, rd_metrics, distortion_loss, distortion_loss_plc, bpp_loss= self.frame_loss(
           frame,
           network_out,
           training=training,
@@ -628,6 +627,8 @@ class Model(tf.Module):
       rd_losses.append(rd_loss_scaled)
       distortion_loss_scaled = distortion_loss * rd_loss_weight
       distortion_losses.append(distortion_loss_scaled)
+      bpp_loss_scaled = bpp_loss * rd_loss_weight
+      bpp_losses.append(bpp_loss_scaled)
       rd_loss_plc_scaled = rd_loss_plc * rd_loss_weight
       rd_losses_plc.append(rd_loss_plc_scaled)
       distortion_loss_plc_scaled = distortion_loss_plc * rd_loss_weight
@@ -637,6 +638,7 @@ class Model(tf.Module):
       frame_metrics.merge(rd_metrics)
       frame_metrics.record_scalar("rd_loss_weight", rd_loss_weight)
       frame_metrics.record_scalar("rd_loss_scaled", rd_loss_scaled)
+      frame_metrics.record_scalar("bpp_loss_scaled", bpp_loss_scaled)
       frame_metrics.record_scalar("rd_loss_plc_scaled", rd_loss_plc_scaled)
       frame_metrics_list.append(frame_metrics)
       metrics.merge(f"frame_{frame_index}", frame_metrics)
@@ -648,11 +650,13 @@ class Model(tf.Module):
     video_rd_loss_plc = tf.reduce_mean(rd_losses_plc)
     video_loss_plc = video_rd_loss_plc
     video_d_loss_plc = tf.reduce_mean(distortion_losses_plc)
+    video_bpp_loss = tf.reduce_mean(bpp_losses)
 
     metrics.record_scalar("video_rd_loss", video_rd_loss)
     metrics.record_scalar("video_rd_loss_plc", video_rd_loss_plc)
     metrics.record_scalar("video_loss", video_loss)
     metrics.record_scalar("video_loss_plc", video_loss_plc)
+    metrics.record_scalar("video_bpp_loss", video_bpp_loss)
     metrics.record_scalar("num_frames", video.num_frames)
 
     metrics.record_scalar("scheduled_rd_lambda",
@@ -662,7 +666,7 @@ class Model(tf.Module):
     avg_metrics = Metrics.reduce(
         frame_metrics_list, scalar_reduce_fn=tf.reduce_mean)
     metrics.merge("video_avg", avg_metrics)
-    return video_loss, video_loss_plc, metrics, video_d_loss, video_d_loss_plc
+    return video_loss, video_loss_plc, metrics, video_d_loss, video_d_loss_plc, video_bpp_loss
 
   def _assert_cache_hits(self, num_frames, cache):
     num_iframes = sum(is_iframe(i) for i in range(num_frames))
@@ -681,8 +685,8 @@ class Model(tf.Module):
   def load_ckpt(self, path):
     main_vars, plc_vars =self.get_trainable_variables_by_stage(stage=3)
     # 获取 ckpt 路径
-    ckpt_main_path = tf.train.latest_checkpoint(os.path.join(path, "main_lembda_0.0025_450000"))
-    ckpt_plc_path = tf.train.latest_checkpoint(os.path.join(path, "plc_lembda_0.0025_450000"))
+    ckpt_main_path = tf.train.latest_checkpoint(os.path.join(path, "main_450000"))
+    ckpt_plc_path = tf.train.latest_checkpoint(os.path.join(path, "plc_450000"))
     if ckpt_main_path is None or ckpt_plc_path is None:
         raise FileNotFoundError("Checkpoint not found in the specified path.")
     ckpt_main = tf.train.Checkpoint(main_vars=main_vars)
@@ -695,7 +699,7 @@ class Model(tf.Module):
 
   def load_ckpt_stage_1(self, path):
     """加载 stage_1 的分析和合成网络的 checkpoint"""
-    ckpt_path = tf.train.latest_checkpoint(os.path.join(path, "ga_gs_lembda_0.0025_450000"))
+    ckpt_path = tf.train.latest_checkpoint(os.path.join(path, "ga_gs_750000"))
     if ckpt_path is None:
         raise FileNotFoundError("Checkpoint not found for stage_1 at given path.")
     ckpt_stage_1 = tf.train.Checkpoint(
@@ -713,13 +717,13 @@ class Model(tf.Module):
     ckpt_main = tf.train.Checkpoint(main_vars=main_vars)
     ckpt_plc = tf.train.Checkpoint(plc_vars=plc_vars)
     # 分别创建 CheckpointManager 保存
-    manager_main = tf.train.CheckpointManager(ckpt_main, os.path.join(path, f"main_lembda_0.0025_{step}"), max_to_keep=3)
-    manager_plc = tf.train.CheckpointManager(ckpt_plc, os.path.join(path, f"plc_lembda_0.0025_{step}"), max_to_keep=3)
+    manager_main = tf.train.CheckpointManager(ckpt_main, os.path.join(path, f"main_0.01{step}"), max_to_keep=3)
+    manager_plc = tf.train.CheckpointManager(ckpt_plc, os.path.join(path, f"plc_0.01{step}"), max_to_keep=3)
     manager_main.save(checkpoint_number=step)
     manager_plc.save(checkpoint_number=step)
     return {
         "main": tf.train.latest_checkpoint(os.path.join(path, f"main_step_plc")),
-        "plc": tf.train.latest_checkpoint(os.path.join(path, f"plc_step_plc"))
+        "plc": tf.train.latest_checkpoint(os.path.join(path, f"plc_step_plc")),
     }
   
   def write_ckpt_stage_1(self, path, step):
@@ -728,39 +732,29 @@ class Model(tf.Module):
     analysis_vars = self._analysis_image.trainable_variables
     synthesis_vars = self._synthesis_image.trainable_variables
     ckpt_stage_1 = tf.train.Checkpoint(analysis_vars=analysis_vars, synthesis_vars=synthesis_vars)
-    manager = tf.train.CheckpointManager(ckpt_stage_1, os.path.join(path, f"ga_gs_lembda_0.0025_{step}"), max_to_keep=3)
+    manager = tf.train.CheckpointManager(ckpt_stage_1, os.path.join(path, f"ga_gs_stage23_{step}"), max_to_keep=3)
     manager.save(checkpoint_number=step)
     return tf.train.latest_checkpoint(path)
   
-  def get_stage_by_step(self, step):
-    if step <=84000:
-        return 1
-    elif step>84000 and step<=564000:
-        return 2
-    else:
-        return 3
-    
   def train_step(self, video):
     """Run a training step and return metrics."""
     cache = tf_memoize.create_cache()
-    #stage = self.get_stage_by_step(step=self._step)
     stage = 3
     with tf.GradientTape(persistent=True) as tape:
       # This will encode and decode the video, making sure memoize cache is hit.
       #tf_training = tf.constant(True)
       if(stage>=2):
-        video_loss, video_loss_plc, metrics, video_d_loss, video_d_loss_plc = self.video_loss(
+        video_loss, video_loss_plc, metrics, video_d_loss, video_d_loss_plc, video_bpp_loss = self.video_loss(
             video, training=True, cache=cache)
         # The optimizer will sum the gradients across replicas, so we
         # need to scale the loss accordingly.
         local_loss = video_loss / tf.distribute.get_strategy(
-        #local_loss = video_d_loss / tf.distribute.get_strategy(
+        # local_loss = video_bpp_loss / tf.distribute.get_strategy(
         ).num_replicas_in_sync
-        #local_loss_plc = video_loss_plc / tf.distribute.get_strategy(
         local_loss_plc = video_d_loss_plc / tf.distribute.get_strategy(
         ).num_replicas_in_sync
       else:
-        frame_loss, metrics = self.decoder_encoder_loss(video, training=True)
+        frame_loss, metrics, r= self.decoder_encoder_loss(video, training=True)
         local_loss = frame_loss / tf.distribute.get_strategy(
         ).num_replicas_in_sync       
     # 主参数更新
@@ -768,7 +762,6 @@ class Model(tf.Module):
     gradients = tape.gradient(local_loss, var_list)
     self._optimizer.apply_gradients(zip(gradients, var_list))
     # packet_loss_predict 参数更新
-    # if(stage>=2):
     gradients_plc = tape.gradient(local_loss_plc, vars_plc_list)
     self._optimizer_plc.apply_gradients(zip(gradients_plc, vars_plc_list))
     del tape
@@ -783,6 +776,7 @@ class Model(tf.Module):
     if stage == 1:
         analysis_vars = ensure_nonempty(self._analysis_image.trainable_variables)
         synthesis_vars = ensure_nonempty(self._synthesis_image.trainable_variables)
+        # hyperprior_vars = ensure_nonempty(self._hyperprior.trainable_variables)
         return analysis_vars + synthesis_vars, []
     # stage 2和3需要更多部分，分开写避免未build报错
     pad_token_vars = ensure_nonempty(self._temporal_pad_token_maker.trainable_variables)
@@ -841,7 +835,7 @@ class Model(tf.Module):
     results = []
     for i, (frame, network_out) in enumerate(zip(frames, network_outs)):
       logging.info("Compressing frame %d", i)
-      _, _, rd_metrics, _, _ = self.frame_loss(frame, network_out, training=False)
+      _, _, rd_metrics, _, _, _ = self.frame_loss(frame, network_out, training=False)
       network_out.frame_metrics.merge(rd_metrics)
       is_last_frame = (i == len(frames) - 1)
       if is_last_frame:
@@ -860,6 +854,7 @@ class Model(tf.Module):
 
   def decoder_encoder_loss(self, frame, training):
     """Compute rd loss over a video batch, as well as metrics."""
+    beta = tf.convert_to_tensor(0.01, dtype=tf.float32)
     frame.validate_shape()
     frames = frame.get_frames()
     frames_raw = frames[0]
@@ -871,25 +866,28 @@ class Model(tf.Module):
     # half = float(0.5)
     # noise = tf.random.uniform(shape=tf.shape(latent), minval=-half, maxval=half, dtype=latent.dtype)
     # latent_noise = latent + noise
+    # r = self._hyperprior(latent, training=training)
+    r =  0
     latent_q = tfc.round_st(latent)
     reconstruction = self._synthesis_image(latent_q, training=training)
     reconstruction = reconstruction[:, :height, :width, :]
     #print(type(reconstruction), reconstruction.shape)
     mse, psnr = _mse_psnr(frames_raw.rgb, reconstruction, training)
     #print(type(frames_raw.rgb), frames_raw.rgb.shape)
-    distortion_loss = mse
+    #rate_distortion_loss = r + beta * mse
+    rate_distortion_loss = mse
     metrics_stage_1 = Metrics.make()
     metrics_stage_1.record_image("reconstruction", reconstruction)
     metrics_stage_1.record_scalar("mse", mse)
     metrics_stage_1.record_scalar("psnr", psnr)
-    return distortion_loss, metrics_stage_1
+    metrics_stage_1.record_scalar("rd_loss", rate_distortion_loss)
+    return rate_distortion_loss, metrics_stage_1, r
   
   def evalute_stage_1(self, video):
     """Evaluate stage 1, which is analysis_image and synthesis_image."""
-    _, test_metrics = self.decoder_encoder_loss(video, training=False)
+    _, test_metrics, _ = self.decoder_encoder_loss(video, training=False)
     return test_metrics
     
-  
   def initialize_stage_1_variables(self):
     #tf_training = tf.constant(True)
     """触发 analysis_image 和 synthesis_image 的变量初始化"""
@@ -908,7 +906,7 @@ class Model(tf.Module):
     dummy_input = tf.random.uniform(shape=(3, 3, 256, 256, 3), minval=0, maxval=256, dtype=tf.float32)
     dummy_input = tf.cast(dummy_input, tf.uint8)
     video =  TrainingVideo.make(tf.convert_to_tensor(dummy_input, dtype=tf.uint8))
-    _,_,_,_,_ = self.video_loss(video, training=True, cache=cache)
+    _,_,_,_,_,_ = self.video_loss(video, training=True, cache=cache)
     print("[Init] Stage 2 variables initialized.")
 
 

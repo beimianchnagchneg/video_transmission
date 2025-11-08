@@ -14,7 +14,12 @@ def real_evaluate(video, model, save_path, step):
     return test_metrics[-1]
 
 def log_selected_metrics_test(metrics, step):
-    log_path="/home/std8/vct/src/evalute_result/test_log_1080*720.txt"
+    log_path="/home/std8/vct/src/evalute_result/test_log_0.01.txt"
+
+    log_dir = os.path.dirname(log_path)
+    if not os.path.exists(log_dir):
+        os.makedirs(log_dir)
+
     log_str = (
         f"mse: {metrics.scalars['last_frame/mse']:.4f}, "
         f"bpp: {metrics.scalars['last_frame/bpp']:.4f}, "
@@ -46,9 +51,9 @@ def save_single_frame_images(metrics, save_dir, step):
 
 def parse_args(argv):
     parser = configargparse.ArgumentParser()
-    parser.add_argument('--checkpoint', default='/home/std8/vct/src/save_models_2', help='model save path')
-    parser.add_argument('--savepath', default='/home/std8/vct/src/save_models_2', help='model save path')
-    parser.add_argument('--testimagepath', default='/home/std8/vct/src/evalute_result/test_result_300_1080*720', help='test result image save path')
+    parser.add_argument('--checkpoint', default='/home/std8/vct/src/save_models_4', help='model save path')
+    parser.add_argument('--savepath', default='/home/std8/vct/src/save_models_4', help='model save path')
+    parser.add_argument('--testimagepath', default='/home/std8/vct/src/evalute_result/test_result_360_0.0025', help='test result image save path')
     parser.add_argument('--testlogpath', default='/home/std8/vct/src/evalute_result', help='test result log save path')
     parser.add_argument('--datatestpath', default='/data/Dataset-vimeo/UVG_for_train', help='test file path')
     args = parser.parse_args(argv)
@@ -69,9 +74,8 @@ def main(argv):
     model._step = 0
     # Initialize and load checkpoints
     model.initialize_stage_2_variables()
-    model.load_ckpt_stage_1(config.checkpoint)
     model.load_ckpt(config.checkpoint)
-    test_loader = TestVideoBatchLoader(root_folder=config.datatestpath, num_videos_per_batch=1, window_size=3, frame_size=(1088, 768))
+    test_loader = TestVideoBatchLoader(root_folder=config.datatestpath, num_videos_per_batch=1, window_size=3, frame_size=(1920, 1024))
     for video_dir in test_loader.video_dirs:
         print(f"Processing video directory: {video_dir}")
         model._step += 1
@@ -94,15 +98,15 @@ def main(argv):
     avg_bpp = bpp / cnt_num
     avg_mse_plc = mse_plc / cnt_num
     avg_psnr_plc = psnr_plc / cnt_num
-    print(f"packet_loss: 70%, Average MSE: {avg_mse:.4f}, PSNR: {avg_psnr:.4f}, BPP: {avg_bpp:.4f}, MSE PLC: {avg_mse_plc:.4f}, PSNR PLC: {avg_psnr_plc:.4f}")
+    print(f"packet_loss: 50%, Average MSE: {avg_mse:.4f}, PSNR: {avg_psnr:.4f}, BPP: {avg_bpp:.4f}, MSE PLC: {avg_mse_plc:.4f}, PSNR PLC: {avg_psnr_plc:.4f}")
     log_str = (
-        f"packet_loss: 70%,"
+        f"packet_loss: 50%,"
         f"Average MSE: {avg_mse:.4f}, PSNR: {avg_psnr:.4f}, BPP: {avg_bpp:.4f}, "
         f"MSE PLC: {avg_mse_plc:.4f}, PSNR PLC: {avg_psnr_plc:.4f}\n"
     )
-    with open(os.path.join(config.testlogpath, "average_metrics.txt"), "a") as f:
+    with open(os.path.join(config.testlogpath, "av_metrics.txt"), "a") as f:
         f.write(log_str + "\n")
-    print("Average metrics saved to average_metrics.txt")
+    print("Average metrics saved to av_metrics.txt")
     print("Test completed.")
 
 if __name__ == '__main__':

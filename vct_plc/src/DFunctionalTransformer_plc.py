@@ -109,12 +109,12 @@ class DFunctionalTransformer(tf.Module):
         #     "enc_joint", window_size_enc**2 * context_len, dim)
         self.patcher = patcher.Patcher(window_size_dec, "REFLECT")
         
-        self.entropy_parameters = tf.keras.Sequential([
-            tf.keras.layers.Conv2D(filters=dim * 4, kernel_size=1, strides=1,padding='same', data_format='channels_first', input_shape=(dim, None, None)),
-            tf.keras.layers.Activation('gelu'),
-            tf.keras.layers.Conv2D(filters=dim * 4, kernel_size=1, strides=1, padding='same', data_format='channels_first'),
-            tf.keras.layers.Activation('gelu'),
-            tf.keras.layers.Conv2D(filters=latent_dim * 9, kernel_size=1, strides=1, padding='same', data_format='channels_first'),])
+        # self.entropy_parameters = tf.keras.Sequential([
+        #     tf.keras.layers.Conv2D(filters=dim * 4, kernel_size=1, strides=1,padding='same', data_format='channels_first', input_shape=(dim, None, None)),
+        #     tf.keras.layers.Activation('gelu'),
+        #     tf.keras.layers.Conv2D(filters=dim * 4, kernel_size=1, strides=1, padding='same', data_format='channels_first'),
+        #     tf.keras.layers.Activation('gelu'),
+        #     tf.keras.layers.Conv2D(filters=latent_dim * 9, kernel_size=1, strides=1, padding='same', data_format='channels_first'),])
 
         self.prediction_head = tf.keras.Sequential([
             tf.keras.layers.Conv2D(filters=dim * 4, kernel_size=1, strides=1,padding='same', data_format='channels_first', input_shape=(dim, None, None)),
@@ -123,8 +123,8 @@ class DFunctionalTransformer(tf.Module):
             tf.keras.layers.Activation('gelu'),
             tf.keras.layers.Conv2D(filters=latent_dim, kernel_size=1, strides=1, padding='same', data_format='channels_first'),])    
 
-        self.gmm_model = GaussianMixtureEntropyModel()
-        self.laplace = tfd.Laplace(loc=0, scale=1)     
+        # self.gmm_model = GaussianMixtureEntropyModel()
+        # self.laplace = tfd.Laplace(loc=0, scale=1)     
         #self.mask_token = tf.Variable(tf.zeros((1, 1, latent_dim)), trainable=True, name="mask_token")   
         self.mask_token = tf.Variable(tf.zeros((1, latent_dim, 1, 1)), trainable=True, name="mask_token")
 
@@ -147,19 +147,20 @@ class DFunctionalTransformer(tf.Module):
             x_masked_patched_emb = layer(latent=x_masked_patched_emb, enc_output=encoded_patched, input_resolution=(4, 4), training=training)
         x_out = self.patcher.unpatch(x_masked_patched_emb, n_h, n_w, crop=(h, w))
         x_out = tf.transpose(x_out, [0, 3, 1, 2]) #(B, H, W, C) --> (B, C, H, W)
-        params = self.entropy_parameters(x_out) #(b,1728,16,16)
-        probs, means, scales = tf.split(params, 3, axis=1)
-        probs = tf.reshape(probs, [B, 3, C, H, W])
-        probs = tf.nn.softmax(probs, axis=1)
-        probs = tf.transpose(probs, perm=[1, 0, 2, 3, 4])
-        means = tf.reshape(means, [B, 3, C, H, W])
-        means = tf.transpose(means, perm=[1, 0, 2, 3, 4])
-        scales = tf.abs(scales)
-        scales = tf.reshape(scales, [B, 3, C, H, W])
-        scales = tf.transpose(scales, perm=[1, 0, 2, 3, 4])
-        scales = tf.clip_by_value(scales, 1e-10, 1e10)
+        # params = self.entropy_parameters(x_out) #(b,1728,16,16)
+        # probs, means, scales = tf.split(params, 3, axis=1)
+        # probs = tf.reshape(probs, [B, 3, C, H, W])
+        # probs = tf.nn.softmax(probs, axis=1)
+        # probs = tf.transpose(probs, perm=[1, 0, 2, 3, 4])
+        # means = tf.reshape(means, [B, 3, C, H, W])
+        # means = tf.transpose(means, perm=[1, 0, 2, 3, 4])
+        # scales = tf.abs(scales)
+        # scales = tf.reshape(scales, [B, 3, C, H, W])
+        # scales = tf.transpose(scales, perm=[1, 0, 2, 3, 4])
+        # scales = tf.clip_by_value(scales, 1e-10, 1e10)
         latent_pred = self.prediction_head(x_out)
-        return probs, means, scales, latent_pred
+        # return probs, means, scales, latent_pred
+        return latent_pred
 
     def forward_with_random_mask(self, latent_unquantized, encoded_patched, masked_ratio=None, training=None):
         latent_unquantized = tf.transpose(latent_unquantized, [0, 3, 1, 2])  #(B, H, W, C) --> (B, C, H, W)
@@ -188,17 +189,19 @@ class DFunctionalTransformer(tf.Module):
             r = math.floor(np.random.uniform(0.05, 0.99) * H * W)  # drop probability   生成要被mask的点数
         ratios = [p / 100 for p in range(80, 9, -10)]  # [0.7, 0.6, 0.5, ..., 0.1]
         r_list = [int(ratio * H * W) for ratio in ratios]
-        mask = generate_random_mask(latent_q, r_list[1])
+        mask = generate_random_mask(latent_q, r)
+        #mask = generate_random_mask(latent_q, r_list[3])
         #packet_loss = np.mean(mask==0)
         packet_loss = tf.reduce_mean(tf.cast(mask == 0, tf.float32))
         #mask_params = mask.unsqueeze(0).repeat(3, 1, 1, 1, 1)  #(3, b', 192, 16, 16)
         mask_params = tf.tile(tf.expand_dims(mask, axis=0), [3, 1, 1, 1, 1]) #(3, b', 192, 16, 16)
-        probs, means, scales, latent_pred = self.forward_with_given_mask(latent_q, encoded_patched, mask, H, W, training=training) 
+        # probs, means, scales, latent_pred = self.forward_with_given_mask(latent_q, encoded_patched, mask, H, W, training=training) 
+        latent_pred = self.forward_with_given_mask(latent_q, encoded_patched, mask, H, W, training=training)
         likelihoods_masked = tf.ones_like(latent_q)  #likelihoods_masked.shape =(b', 192, 16, 16)
-        likelihoods = self.gmm_model.get_likelihood(latent_noise[mask == 0],
-                                                    tf.reshape(probs[mask_params == 0], [3, -1]),
-                                                    tf.reshape(means[mask_params == 0], [3, -1]),
-                                                    tf.reshape(scales[mask_params == 0], [3, -1]))
+        # likelihoods = self.gmm_model.get_likelihood(latent_noise[mask == 0],
+        #                                             tf.reshape(probs[mask_params == 0], [3, -1]),
+        #                                             tf.reshape(means[mask_params == 0], [3, -1]),
+        #                                             tf.reshape(scales[mask_params == 0], [3, -1]))
         #likelihoods_masked = tf.where(mask == 0, likelihoods, likelihoods_masked)
         # flatten
         likelihoods_masked_flat = tf.reshape(likelihoods_masked, [-1])
@@ -206,12 +209,13 @@ class DFunctionalTransformer(tf.Module):
         # 找到 mask==0 的位置
         mask_indices = tf.where(mask_flat == 0)[:, 0]  # shape [num_masked]
         # 用 tf.tensor_scatter_nd_update 替换
-        likelihoods_masked_flat = tf.tensor_scatter_nd_update(
-            likelihoods_masked_flat,
-            tf.expand_dims(mask_indices, 1),
-            likelihoods
-        )
-        likelihoods_masked = tf.reshape(likelihoods_masked_flat, tf.shape(likelihoods_masked))  #shape: (8, 192, 16, 16)
+        # likelihoods_masked_flat = tf.tensor_scatter_nd_update(
+        #     likelihoods_masked_flat,
+        #     tf.expand_dims(mask_indices, 1),
+        #     likelihoods
+        # )
+        # likelihoods_masked = tf.reshape(likelihoods_masked_flat, tf.shape(likelihoods_masked))  #shape: (8, 192, 16, 16)
+        likelihoods_masked = 0
         latent_pred = latent_q * mask + latent_pred * (1 - mask)
         #print(latent_pred.shape)
         #print(likelihoods_masked.shape)
