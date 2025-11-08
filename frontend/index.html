@@ -1,0 +1,76 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+    <meta charset="UTF-8">
+    <title>随机过程课程问答系统</title>
+    <style>
+        body {
+            font-family: "Segoe UI", sans-serif;
+            background-color: #f4f6f8;
+            padding: 40px;
+            max-width: 800px;
+            margin: auto;
+        }
+        h1 {
+            color: #333;
+            text-align: center;
+        }
+        textarea {
+            width: 100%;
+            height: 100px;
+            font-size: 16px;
+            padding: 10px;
+            resize: none;
+        }
+        button {
+            margin-top: 10px;
+            padding: 10px 20px;
+            font-size: 16px;
+            background-color: #1976d2;
+            color: white;
+            border: none;
+            cursor: pointer;
+        }
+        button:hover {
+            background-color: #1565c0;
+        }
+        #answer {
+            margin-top: 20px;
+            background-color: #fff;
+            padding: 15px;
+            border-left: 4px solid #1976d2;
+            white-space: pre-wrap;
+        }
+    </style>
+</head>
+<body>
+    <h1>🎓 随机过程课程问答系统</h1>
+    <textarea id="question" placeholder="请输入你的问题，例如：‘泊松过程的独立增量性质是什么意思？’"></textarea>
+    <br>
+    <button onclick="askQuestion()">提问</button>
+    <div id="answer"></div>
+
+    <script>
+        async function askQuestion() {
+            const question = document.getElementById("question").value;
+            const answerBox = document.getElementById("answer");
+            answerBox.innerText = "正在思考中，请稍等...";
+
+            const res = await fetch("/ask", {
+                method: "POST",
+                headers: {
+                    "Content-Type": "application/json"
+                },
+                body: JSON.stringify({ question })
+            });
+
+            const data = await res.json();
+            if (data.answer) {
+                answerBox.innerText = data.answer;
+            } else {
+                answerBox.innerText = "发生错误：" + (data.error || "未知错误");
+            }
+        }
+    </script>
+</body>
+</html>
