@@ -21,12 +21,14 @@ def run_ffmpeg_encode(input_path, output_path, bitrate="2M"):
     """
     cmd = ["ffmpeg", "-y"]
     if input_path.endswith(".yuv"):
+        framerate = get_framerate_from_filename(os.path.basename(input_path))
+        print(f"[INFO] 检测到帧率: {framerate} fps")
         # 手动指定参数（你的视频是 1920x1080, 50fps, yuv420p）
         cmd += [
             "-f", "rawvideo",
             "-pixel_format", "yuv420p",
             "-video_size", "1920x1080",
-            "-framerate", "50",
+            "-framerate", str(framerate)",
             "-i", input_path
         ]
     else:
