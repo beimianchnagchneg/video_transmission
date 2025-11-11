@@ -195,4 +195,4 @@ if __name__ == "__main__":
         bitrate="2M",
         snr=5,
         with_ldpc=False                    # True=带LDPC，False=不带
-    )   在我的这个框架上架 
+    )   
