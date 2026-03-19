@@ -1,0 +1,26 @@
+{
+  "stage_1": {
+    "dataset-path": "/data/Dataset-vimeo/vimeo_septuplet/sequences",
+    "checkpoint": "", 
+    "savepath": "/home/std8/vct_plc/checkpoint",
+    "testimagepath": "",
+    "datatestpath": "/data/Dataset-vimeo/UVG_for_train",
+    "total-steps": 500000
+  },
+  "stage_2": {
+    "dataset-path": "/data/Dataset-vimeo/vimeo_septuplet/sequences",
+    "checkpoint": "/home/std8/vct_plc/checkpoint", 
+    "savepath": "/home/std8/vct_plc/checkpoint",
+    "testimagepath": "",
+    "datatestpath": "/data/Dataset-vimeo/UVG_for_train",
+    "total-steps": 300000
+  },
+  "stage_3": {
+    "dataset-path": "/data/Dataset-vimeo/vimeo_septuplet/sequences",
+    "checkpoint": "/home/std8/vct_plc/checkpoint",
+    "savepath": "/home/std8/vct_plc/checkpoint",
+    "testimagepath": "/home/std8/vct_plc/result/save_models_stage3/test",
+    "datatestpath": "/data/Dataset-vimeo/UVG_for_train",
+    "total-steps": 450000
+  }
+}
