@@ -38,11 +38,22 @@ module fft8_radix2 #(
   output signed [OUT_WIDTH-1:0] y7_re,
   output signed [OUT_WIDTH-1:0] y7_im
 );
-  // Q1.15 twiddle constants
-  localparam signed [15:0] COS_PI_4 = 16'sd23170; // round(0.70710678 * 32768)
+  // Q1.15 twiddle constant, where 32768 = 2^15 is the Q15 denominator:
+  // cos(pi/4) = sin(pi/4) ~= 0.70710678 => round(0.70710678 * 2^15) = 23170
+  localparam signed [15:0] COS_PI_4 = 16'sd23170;
 
   // 4-point FFT helper width
   localparam integer W = IN_WIDTH + 3;
+
+  function automatic signed [W:0] q15_mul;
+    input signed [W:0] a;
+    input signed [15:0] b;
+    reg signed [2*W+16:0] p;
+    begin
+      p = $signed(a) * $signed(b);
+      q15_mul = p >>> 15;
+    end
+  endfunction
 
   // Even-indexed 4-point FFT inputs: x0, x2, x4, x6
   wire signed [W-1:0] e_b0_re = $signed(x0_re) + $signed(x4_re);
@@ -88,24 +99,16 @@ module fft8_radix2 #(
   wire signed [W:0] tw0_im = o0_im;
 
   // W8^1 = cos(pi/4) - j*sin(pi/4)
-  wire signed [2*W+15:0] tw1_mul_ac = $signed(o1_re) * $signed(COS_PI_4);
-  wire signed [2*W+15:0] tw1_mul_bs = $signed(o1_im) * $signed(COS_PI_4);
-  wire signed [2*W+15:0] tw1_mul_bc = $signed(o1_im) * $signed(COS_PI_4);
-  wire signed [2*W+15:0] tw1_mul_as = $signed(o1_re) * $signed(COS_PI_4);
-  wire signed [W+1:0] tw1_re = (tw1_mul_ac + tw1_mul_bs) >>> 15;
-  wire signed [W+1:0] tw1_im = (tw1_mul_bc - tw1_mul_as) >>> 15;
+  wire signed [W:0] tw1_re = q15_mul(o1_re, COS_PI_4) + q15_mul(o1_im, COS_PI_4);
+  wire signed [W:0] tw1_im = q15_mul(o1_im, COS_PI_4) - q15_mul(o1_re, COS_PI_4);
 
   // W8^2 = 0 - j1
-  wire signed [W+1:0] tw2_re = o2_im;
-  wire signed [W+1:0] tw2_im = -o2_re;
+  wire signed [W:0] tw2_re = o2_im;
+  wire signed [W:0] tw2_im = -o2_re;
 
   // W8^3 = -cos(pi/4) - j*sin(pi/4)
-  wire signed [2*W+15:0] tw3_mul_ac = $signed(o3_re) * $signed(COS_PI_4);
-  wire signed [2*W+15:0] tw3_mul_bs = $signed(o3_im) * $signed(COS_PI_4);
-  wire signed [2*W+15:0] tw3_mul_as = $signed(o3_re) * $signed(COS_PI_4);
-  wire signed [2*W+15:0] tw3_mul_bc = $signed(o3_im) * $signed(COS_PI_4);
-  wire signed [W+1:0] tw3_re = (-tw3_mul_ac + tw3_mul_bs) >>> 15;
-  wire signed [W+1:0] tw3_im = (-tw3_mul_as - tw3_mul_bc) >>> 15;
+  wire signed [W:0] tw3_re = -q15_mul(o3_re, COS_PI_4) + q15_mul(o3_im, COS_PI_4);
+  wire signed [W:0] tw3_im = -q15_mul(o3_re, COS_PI_4) - q15_mul(o3_im, COS_PI_4);
 
   // Final combine
   assign y0_re = e0_re + tw0_re;

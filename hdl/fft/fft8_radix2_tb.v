@@ -60,6 +60,10 @@ module fft8_radix2_tb;
           y4_re == 1024 && y5_re == 1024 && y6_re == 1024 && y7_re == 1024 &&
           y0_im == 0 && y1_im == 0 && y2_im == 0 && y3_im == 0 &&
           y4_im == 0 && y5_im == 0 && y6_im == 0 && y7_im == 0)) begin
+      $display("Impulse outputs re: %0d %0d %0d %0d %0d %0d %0d %0d",
+               y0_re, y1_re, y2_re, y3_re, y4_re, y5_re, y6_re, y7_re);
+      $display("Impulse outputs im: %0d %0d %0d %0d %0d %0d %0d %0d",
+               y0_im, y1_im, y2_im, y3_im, y4_im, y5_im, y6_im, y7_im);
       $fatal(1, "Impulse test failed");
     end
 
@@ -76,6 +80,10 @@ module fft8_radix2_tb;
           y5_re == 0 && y5_im == 0 &&
           y6_re == 0 && y6_im == 0 &&
           y7_re == 0 && y7_im == 0)) begin
+      $display("DC outputs re: %0d %0d %0d %0d %0d %0d %0d %0d",
+               y0_re, y1_re, y2_re, y3_re, y4_re, y5_re, y6_re, y7_re);
+      $display("DC outputs im: %0d %0d %0d %0d %0d %0d %0d %0d",
+               y0_im, y1_im, y2_im, y3_im, y4_im, y5_im, y6_im, y7_im);
       $fatal(1, "DC test failed");
     end
 
