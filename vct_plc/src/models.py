@@ -292,6 +292,24 @@ def _round_if_not_training(tensor, training):
   else:
     return tensor
 
+def _mse_psnr(original, reconstruction, training):
+  """Calculates mse and PSNR (without SSIM).
+
+  If training is False, we quantize the pixel values before calculating the
+  metrics.
+
+  Args:
+    original: Image, in [0, 1].
+    reconstruction: Reconstruction, in [0, 1].
+    training: Whether we are in training mode.
+
+  Returns:
+    Tuple mse, psnr.
+  """
+  mse, psnr, _ = _mse_psnr_ssim(original, reconstruction, training)
+  return mse, psnr
+
+
 def _mse_psnr_ssim(original, reconstruction, training):
   """Calculates mse, PSNR, and SSIM.
 
@@ -467,7 +485,6 @@ class Model(tf.Module):
         latent_q=latent_q, entropy_features=bottleneck.entropy_model_features)
     reconstruction = self._synthesis_image(synthesis_in, training=training)
     reconstruction_plc = self._synthesis_image(latent_pred, training=training)
-    latent_q = bottleneck.latent_q
     # TODO(mentzer): Remove.
     latent_q = tf.stop_gradient(latent_q)
     previous_latent = self._entropy_model_pframe.process_previous_latent_q(
@@ -739,22 +756,22 @@ class Model(tf.Module):
     manager_main.save(checkpoint_number=step)
     manager_plc.save(checkpoint_number=step)
     return {
-        "main": tf.train.latest_checkpoint(os.path.join(path, f"compress_step_plc")),
-        "plc": tf.train.latest_checkpoint(os.path.join(path, f"plc_step_plc")),
+        "main": tf.train.latest_checkpoint(os.path.join(path, f"compress_0.01{step}")),
+        "plc": tf.train.latest_checkpoint(os.path.join(path, f"plc_0.01{step}")),
     }
   
   def write_ckpt_compress(self, path, step):
     """保存压缩模块的 TF checkpoint 到指定目录"""
     os.makedirs(path, exist_ok=True)
     # 获取变量
-    main_vars = self.get_trainable_variables_compress()
+    main_vars = self.get_trainable_variables_compress(stage=3)
     # 构造 checkpoint 对象
     ckpt_compress = tf.train.Checkpoint(main_vars=main_vars)
     # 创建 CheckpointManager 保存
     manager_compress = tf.train.CheckpointManager(ckpt_compress, os.path.join(path, f"compress_{step}"), max_to_keep=3)
     manager_compress.save(checkpoint_number=step)
     return {
-        "compress": tf.train.latest_checkpoint(os.path.join(path, f"compress_step_plc"))
+        "compress": tf.train.latest_checkpoint(os.path.join(path, f"compress_{step}"))
     }
   
   def write_ckpt_ga_gs(self, path, step):
@@ -766,7 +783,7 @@ class Model(tf.Module):
     ckpt_gs_gs = tf.train.Checkpoint(analysis_vars=analysis_vars, synthesis_vars=synthesis_vars, hyperprior_vars = hyperprior_vars)
     manager = tf.train.CheckpointManager(ckpt_gs_gs, os.path.join(path, f"ga_gs_{step}"), max_to_keep=3)
     manager.save(checkpoint_number=step)
-    return tf.train.latest_checkpoint(path)
+    return tf.train.latest_checkpoint(os.path.join(path, f"ga_gs_{step}"))
   
   def train_step(self, video):
     """Run a training step and return metrics."""
@@ -799,7 +816,7 @@ class Model(tf.Module):
     del tape
     return metrics
   
-  def get_trainable_variables_compress(self, stage):
+  def get_trainable_variables_compress(self, stage=3):
     def ensure_nonempty(seq):
       # 强制转换为 list，防止后续列表拼接时类型报错 (比如 Tuple + List)
       seq_list = list(seq)

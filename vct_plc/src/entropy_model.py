@@ -56,7 +56,7 @@ class TemporalEntropyModelOut(NamedTuple):
       transform for dequantizing. Shape: (b, h, w, d_model).
   """
   perturbed_latent: tf.Tensor
-  original_bits: tf.tensor
+  original_bits: tf.Tensor
   bits: tf.Tensor
   metrics: metric_collection.Metrics
   likelihoods: tf.Tensor
