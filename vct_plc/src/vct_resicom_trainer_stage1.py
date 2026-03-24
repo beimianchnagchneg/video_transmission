@@ -15,8 +15,7 @@ print("TensorBoard logdir:", logdir)
 
 def train_video(video, model, save_path, step):
     # train_step = tf.function(model.train_step)
-    metrics, r = model.train_step(video)
-    # print(r)
+    metrics = model.train_step(video)
     return metrics
 
 def real_evaluate(video, model, save_path, step):
@@ -112,7 +111,7 @@ def main(argv):
                         if model._step % 1000 == 0:
                             model.evaluate = tf.function(model.evaluate)
                             test_loader = TestVideoBatchLoader(root_folder=config.datatestpath, num_videos_per_batch=1)
-                            test_video_batch = test_loader.get_next_batch_group()
+                            test_video_batch = test_loader.get_next_batch_group_frame_test(video_dir=test_loader.video_dirs[0])
                             print(f"Evaluating at step {model._step}...")
                             for test_batch in test_video_batch:
                                 test_video = TrainingVideo.make(tf.convert_to_tensor(test_batch, dtype=tf.uint8))
@@ -120,8 +119,8 @@ def main(argv):
                                 log_selected_metrics_test(test_metrics, model._step)
                                 save_single_frame_images(test_metrics, config.testimagepath, model._step)
                             if model._step in model_save_point:
-                                ckpt_p = model.write_ckpt_stage_1(config.checkpoint, step=model._step)
-                                print(f"Checkpoint saved at {ckpt_p }")
+                                ckpt_p = model.write_ckpt_ga_gs(config.checkpoint, step=model._step)
+                                print(f"Checkpoint saved at {ckpt_p}")
             except StopIteration as e:
                 print(f"Epoch {epoch + 1} early stopped: {e}")
                 continue  # 跳到下一个 epoch

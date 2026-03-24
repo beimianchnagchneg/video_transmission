@@ -14,12 +14,8 @@ def real_evaluate(video, model, save_path, step):
     return test_metrics[-1]
 
 def log_selected_metrics_test(metrics, save_dir, step):
-    os.makedirs(save_dir, exist_ok=True)  # 创建目录（若已存在则跳过）
+    os.makedirs(save_dir, exist_ok=True)
     log_path = os.path.join(save_dir, "test_log.txt")
-
-    log_dir = os.path.dirname(log_path)
-    if not os.path.exists(log_dir):
-        os.makedirs(log_dir)
 
     log_str = (
         f"mse: {metrics.scalars['last_frame/mse']:.4f}, "

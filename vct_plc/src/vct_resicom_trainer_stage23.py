@@ -33,7 +33,7 @@ def log_selected_metrics(metrics, step):
         f"video_avg/mse: {metrics.scalars['video_avg/mse']:.4f}, "
         f"video_avg/psnr: {metrics.scalars['video_avg/psnr']:.4f}, "
         f"video_avg/bpp: {metrics.scalars['video_avg/bpp']:.4f}, "
-        f"video_avg/mse: {metrics.scalars['video_avg/mse_plc']:.4f}, "
+        f"video_avg/mse_plc: {metrics.scalars['video_avg/mse_plc']:.4f}, "
         f"video_avg/psnr_plc: {metrics.scalars['video_avg/psnr_plc']:.4f}, "
         f"step: {step}\n"
     )
@@ -97,6 +97,8 @@ def parse_args(argv):
     parser.add_argument('--savepath', default='/home/std8/vct/src/save_models_4', help='model save path')
     parser.add_argument('--testimagepath', default='/home/std8/vct/src/save_models_4/test_vct_result_image', help='test result image save path')
     parser.add_argument('--datatestpath', default='/data/Dataset-vimeo/UVG_for_train', help='test file path')
+    parser.add_argument('--main-str', default='main_0.01_300000', help='main checkpoint subdirectory name')
+    parser.add_argument('--plc-str', default='plc_0.01_300000', help='plc checkpoint subdirectory name')
     args = parser.parse_args(argv)
     return args
 
@@ -113,7 +115,7 @@ def main(argv):
     model.train_step = tf.function(model.train_step)
     model.initialize_stage_2_variables()
     # model.load_ckpt_stage_1(config.checkpoint)
-    model.load_ckpt(config.checkpoint)
+    model.load_ckpt(config.checkpoint, main_str=config.main_str, plc_str=config.plc_str)
     EPOCH_SIZE = 30500
     for epoch in range(num_epochs):
         print(f"Epoch {epoch + 1}/{num_epochs}")
@@ -125,26 +127,22 @@ def main(argv):
                     for batch in batch_group:
                         model._step += 1
                         # batch shape: (3, 3, 256, 256, 3)
-                        #print(type(batch), batch.shape)
                         video =  TrainingVideo.make(tf.convert_to_tensor(batch, dtype=tf.uint8))
-                        #print(type(video.rgb), video.batch_size, video.num_frames, video.spatial_shape)
                         metrics = train_video(video=video, model=model, save_path=config.checkpoint, step=model._step)
                         log_selected_metrics(metrics, model._step)
-                        # print(metrics.scalars)
                         pbar.update(1)
                         if model._step % 10000 == 0:
                             #model.evaluate = tf.function(model.evaluate)
                             test_loader = TestVideoBatchLoader(root_folder=config.datatestpath, num_videos_per_batch=1, window_size=3, frame_size=(1920, 1024))
-                            test_video_batch = test_loader.get_next_batch_group_frames()
-                            for test_batch in test_video_batch:    #48个滑窗
-                                test_video = TrainingVideo.make(tf.convert_to_tensor(test_batch, dtype=tf.uint8))
-                                test_metrics = real_evaluate(test_video, model, config.savepath, model._step)
-                                #print(type(test_metrics), test_metrics.scalars)
-                                log_selected_metrics_test(test_metrics, model._step)
-                                save_single_frame_images(test_metrics, config.testimagepath, model._step)
+                            for video_dir in test_loader.video_dirs:
+                                test_video_batch = test_loader.get_next_batch_group_frame_test(video_dir=video_dir)
+                                for test_batch in test_video_batch:
+                                    test_video = TrainingVideo.make(tf.convert_to_tensor(test_batch, dtype=tf.uint8))
+                                    test_metrics = real_evaluate(test_video, model, config.savepath, model._step)
+                                    log_selected_metrics_test(test_metrics, model._step)
+                                    save_single_frame_images(test_metrics, config.testimagepath, model._step)
                             if model._step in model_save_point:
                                 ckpt_p = model.write_ckpt(config.checkpoint, step=model._step)
-                                #ckpt_p1 = model.write_ckpt_stage_1(config.checkpoint, step=model._step)
                                 print(f"Checkpoint saved at {ckpt_p}")
             except StopIteration as e:
                 print(f"Epoch {epoch + 1} early stopped: {e}")
