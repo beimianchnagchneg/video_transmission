@@ -38,7 +38,7 @@ module fft8_radix2 #(
   output signed [OUT_WIDTH-1:0] y7_re,
   output signed [OUT_WIDTH-1:0] y7_im
 );
-  // Q1.15 twiddle constant, where 32768 = 2^15 is the Q15 denominator:
+  // Q1.15 twiddle constant, where 32768 = 2^15 is the Q1.15 scaling factor:
   // cos(pi/4) = sin(pi/4) ~= 0.70710678 => round(0.70710678 * 2^15) = 23170
   localparam signed [15:0] COS_PI_4 = 16'sd23170;
 
@@ -48,7 +48,8 @@ module fft8_radix2 #(
   function automatic signed [W:0] q15_mul;
     input signed [W:0] a;
     input signed [15:0] b;
-    reg signed [2*W+16:0] p;
+    // Signed product width = width(a) + width(b) = (W+1) + 16 = W+17 bits.
+    reg signed [W+16:0] p;
     begin
       p = $signed(a) * $signed(b);
       q15_mul = p >>> 15;
